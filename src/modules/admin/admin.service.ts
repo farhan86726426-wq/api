@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, DataSource } from 'typeorm';
 import { User } from '../users/entities/user.entity';
 import { Page, NewsEvent, GalleryItem, Announcement } from '../content/entities/content.entity';
 import { WebsiteSetting } from '../content/entities/website-setting.entity';
@@ -46,6 +46,7 @@ export class AdminService {
     @InjectRepository(AuditLog)
     private readonly auditLogRepo: Repository<AuditLog>,
     private readonly usersService: UsersService,
+    private readonly dataSource: DataSource,
   ) { }
 
   async getDashboardOverview() {
@@ -226,7 +227,26 @@ export class AdminService {
       }
     }
 
-    await this.userRepo.remove(user);
+    // Safely remove references in related tables to avoid FK constraint violations
+    await this.dataSource.transaction(async (manager) => {
+      // 1. Delete refresh tokens
+      await manager.query(`DELETE FROM refresh_tokens WHERE user_id = $1`, [id]);
+      // 2. Delete user roles
+      await manager.query(`DELETE FROM user_roles WHERE user_id = $1`, [id]);
+      // 3. Nullify applicant or reviewer references
+      await manager.query(`UPDATE help_applications SET applicant_user_id = NULL WHERE applicant_user_id = $1`, [id]);
+      await manager.query(`UPDATE help_applications SET assigned_to_id = NULL WHERE assigned_to_id = $1`, [id]);
+      await manager.query(`UPDATE application_status_history SET changed_by_user_id = NULL WHERE changed_by_user_id = $1`, [id]);
+      await manager.query(`UPDATE volunteer_profiles SET user_id = NULL WHERE user_id = $1`, [id]);
+      await manager.query(`UPDATE donor_profiles SET user_id = NULL WHERE user_id = $1`, [id]);
+      await manager.query(`UPDATE donor_matches SET matched_by_user_id = NULL WHERE matched_by_user_id = $1`, [id]);
+      await manager.query(`UPDATE expenses SET created_by_user_id = NULL WHERE created_by_user_id = $1`, [id]);
+      await manager.query(`UPDATE expense_approvals SET reviewed_by_user_id = NULL WHERE reviewed_by_user_id = $1`).catch(() => {});
+      await manager.query(`UPDATE camp_staff SET user_id = NULL WHERE user_id = $1`).catch(() => {});
+      // 4. Finally remove the user record
+      await manager.query(`DELETE FROM users WHERE id = $1`, [id]);
+    });
+
     return { success: true, message: `'${user.fullName}' অ্যাকাউন্ট সফলভাবে মুছে ফেলা হয়েছে।` };
   }
 
