@@ -119,6 +119,11 @@ export class CreateMemberDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  bannerImageUrl?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
   bloodGroup?: string;
 
   @ApiPropertyOptional()

@@ -293,6 +293,7 @@ export class CommitteesService {
       nameBn: member.nameBn,
       nameEn: member.nameEn,
       photoUrl: member.photoUrl,
+      bannerImageUrl: member.bannerImageUrl,
       phoneNumber: member.phoneNumber,
       email: member.email,
       village: member.village,

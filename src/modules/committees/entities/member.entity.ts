@@ -17,6 +17,9 @@ export class Member extends BaseEntity {
   @Column({ name: 'photo_url', type: 'varchar', length: 500, nullable: true })
   photoUrl: string | null;
 
+  @Column({ name: 'banner_image_url', type: 'varchar', length: 500, nullable: true })
+  bannerImageUrl: string | null;
+
   @Column({ name: 'father_name', type: 'varchar', length: 150, nullable: true })
   fatherName: string | null;
 
