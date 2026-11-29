@@ -120,6 +120,41 @@ export class CommitteesService {
     return { success: true };
   }
 
+  private async resolveOrCreateDesignation(
+    manager: any,
+    designationId?: string | null,
+    customDesignation?: string | null,
+  ): Promise<string | null> {
+    const trimmedCustom = customDesignation?.trim();
+    if (trimmedCustom) {
+      const existing = await manager
+        .createQueryBuilder(Designation, 'd')
+        .where('LOWER(d.titleBn) = :t OR LOWER(d.titleEn) = :t', { t: trimmedCustom.toLowerCase() })
+        .getOne();
+      if (existing) return existing.id;
+
+      const maxRes = await manager
+        .createQueryBuilder(Designation, 'd')
+        .select('MAX(d.priority)', 'max')
+        .getRawOne();
+      const nextPriority = (Number(maxRes?.max) || 0) + 1;
+      const slugBase = trimmedCustom
+        .toLowerCase()
+        .replace(/[^a-z0-9\u0980-\u09FF]+/g, '-')
+        .replace(/^-|-$/g, '') || 'designation';
+      const created = manager.create(Designation, {
+        titleBn: trimmedCustom,
+        titleEn: trimmedCustom,
+        slug: `${slugBase}-${Date.now().toString().slice(-4)}`,
+        priority: nextPriority,
+        isActive: true,
+      });
+      const saved = await manager.save(created);
+      return saved.id;
+    }
+    return designationId && designationId.trim() !== '' ? designationId.trim() : null;
+  }
+
   // 3. Concurrency-Safe Member ID Generation & Member Creation
   async createMember(dto: CreateMemberDto) {
     return this.dataSource.transaction(async (manager) => {
@@ -130,7 +165,11 @@ export class CommitteesService {
       const memberId = `RJF-${String(num).padStart(6, '0')}`;
 
       const committeeId = dto.committeeId && dto.committeeId.trim() !== '' ? dto.committeeId : null;
-      const designationId = dto.designationId && dto.designationId.trim() !== '' ? dto.designationId : null;
+      const resolvedDesignationId = await this.resolveOrCreateDesignation(
+        manager,
+        dto.designationId,
+        dto.customDesignation,
+      );
 
       const { committeeId: _, designationId: __, ...memberData } = dto;
       const member = manager.create(Member, {
@@ -141,14 +180,14 @@ export class CommitteesService {
       const savedMember = await manager.save(member);
 
       // If initial committee & designation specified, verify and create membership
-      if (committeeId && designationId) {
+      if (committeeId && resolvedDesignationId) {
         const comm = await manager.findOne(Committee, { where: { id: committeeId } });
-        const desig = await manager.findOne(Designation, { where: { id: designationId } });
+        const desig = await manager.findOne(Designation, { where: { id: resolvedDesignationId } });
         if (comm && desig) {
           const membership = manager.create(CommitteeMembership, {
             memberId: savedMember.id,
             committeeId,
-            designationId,
+            designationId: resolvedDesignationId,
             status: 'ACTIVE',
           });
           await manager.save(membership);
@@ -206,11 +245,17 @@ export class CommitteesService {
     Object.assign(member, memberData);
     const saved = await this.memberRepo.save(member);
 
-    if (committeeId && designationId) {
+    const resolvedDesignationId = await this.resolveOrCreateDesignation(
+      this.dataSource.manager,
+      designationId,
+      dto.customDesignation,
+    );
+
+    if (committeeId && resolvedDesignationId) {
       await this.assignMembership({
         memberId: saved.id,
         committeeId,
-        designationId,
+        designationId: resolvedDesignationId,
         status: 'ACTIVE',
       });
     }
@@ -248,10 +293,22 @@ export class CommitteesService {
       nameBn: member.nameBn,
       nameEn: member.nameEn,
       photoUrl: member.photoUrl,
+      phoneNumber: member.phoneNumber,
+      email: member.email,
       village: member.village,
       unionName: member.unionName,
       upazila: member.upazila,
       district: member.district,
+      occupation: member.occupation,
+      education: member.education,
+      organization: member.organization,
+      joinedYear: member.joinedYear,
+      pastCommittees: member.pastCommittees,
+      contributions: member.contributions,
+      skills: member.skills,
+      facebookUrl: member.facebookUrl,
+      customDesignation: member.customDesignation,
+      isVerified: member.isVerified !== false,
       bio: member.bio,
       status: member.status,
       committees: member.memberships.map((mem) => ({

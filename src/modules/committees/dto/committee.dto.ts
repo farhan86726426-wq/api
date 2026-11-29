@@ -166,6 +166,56 @@ export class CreateMemberDto {
   @IsString()
   occupation?: string;
 
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  education?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  organization?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  joinedYear?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  pastCommittees?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  contributions?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  skills?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  facebookUrl?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  emergencyContact?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  customDesignation?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  isVerified?: boolean;
+
   // Initial Committee Assignment (optional at creation)
   @ApiPropertyOptional()
   @IsOptional()

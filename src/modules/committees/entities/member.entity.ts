@@ -53,6 +53,36 @@ export class Member extends BaseEntity {
   @Column({ type: 'varchar', length: 150, nullable: true })
   occupation: string | null;
 
+  @Column({ type: 'varchar', length: 150, nullable: true })
+  education: string | null;
+
+  @Column({ type: 'varchar', length: 150, nullable: true })
+  organization: string | null;
+
+  @Column({ name: 'joined_year', type: 'varchar', length: 20, nullable: true })
+  joinedYear: string | null;
+
+  @Column({ name: 'past_committees', type: 'text', nullable: true })
+  pastCommittees: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  contributions: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  skills: string | null;
+
+  @Column({ name: 'facebook_url', type: 'varchar', length: 300, nullable: true })
+  facebookUrl: string | null;
+
+  @Column({ name: 'emergency_contact', type: 'varchar', length: 50, nullable: true })
+  emergencyContact: string | null;
+
+  @Column({ name: 'custom_designation', type: 'varchar', length: 150, nullable: true })
+  customDesignation: string | null;
+
+  @Column({ name: 'is_verified', default: true })
+  isVerified: boolean;
+
   @Column({ default: 'ACTIVE' })
   status: string;
 
