@@ -199,24 +199,27 @@ export class CommitteesService {
   }
 
   async getMembers(search?: string, limit = 100, page = 1) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
+    const safePage = Math.max(Number(page) || 1, 1);
+
     const qb = this.memberRepo
       .createQueryBuilder('m')
       .leftJoinAndSelect('m.memberships', 'mem')
       .leftJoinAndSelect('mem.committee', 'c')
       .leftJoinAndSelect('mem.designation', 'd');
 
-    if (search) {
+    if (search && search.trim()) {
       qb.where(
         '(LOWER(m.nameBn) LIKE :s OR LOWER(m.nameEn) LIKE :s OR LOWER(m.memberId) LIKE :s OR m.phoneNumber LIKE :s)',
-        { s: `%${search.toLowerCase()}%` },
+        { s: `%${search.trim().toLowerCase()}%` },
       );
     }
     qb.orderBy('m.createdAt', 'DESC')
-      .skip((page - 1) * limit)
-      .take(limit);
+      .skip((safePage - 1) * safeLimit)
+      .take(safeLimit);
 
     const [items, total] = await qb.getManyAndCount();
-    return { items, total, page, limit };
+    return { items, total, page: safePage, limit: safeLimit };
   }
 
   async getMemberById(id: string) {
