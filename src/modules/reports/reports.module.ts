@@ -8,6 +8,7 @@ import { HelpApplication } from '../applications/entities/help-application.entit
 import { DonorProfile } from '../donors/entities/donor-profile.entity';
 import { BloodRequest } from '../blood-requests/entities/blood-request.entity';
 import { VolunteerProfile } from '../volunteers/entities/volunteer-profile.entity';
+import { Activity } from '../activities/entities/activity.entity';
 
 @Module({
   imports: [
@@ -18,6 +19,7 @@ import { VolunteerProfile } from '../volunteers/entities/volunteer-profile.entit
       DonorProfile,
       BloodRequest,
       VolunteerProfile,
+      Activity,
     ]),
   ],
   controllers: [ReportsController],

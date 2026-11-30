@@ -7,7 +7,8 @@ import { HelpApplication } from '../applications/entities/help-application.entit
 import { DonorProfile } from '../donors/entities/donor-profile.entity';
 import { BloodRequest } from '../blood-requests/entities/blood-request.entity';
 import { VolunteerProfile } from '../volunteers/entities/volunteer-profile.entity';
-import { DonationStatus, ExpenseStatus } from '../../common/constants';
+import { Activity } from '../activities/entities/activity.entity';
+import { DonationStatus, ExpenseStatus, ApplicationCategory } from '../../common/constants';
 
 @Injectable()
 export class ReportsService {
@@ -24,6 +25,8 @@ export class ReportsService {
     private readonly bloodRequestRepo: Repository<BloodRequest>,
     @InjectRepository(VolunteerProfile)
     private readonly volunteerRepo: Repository<VolunteerProfile>,
+    @InjectRepository(Activity)
+    private readonly activityRepo: Repository<Activity>,
   ) {}
 
   async getExecutiveDashboard() {
@@ -85,12 +88,32 @@ export class ReportsService {
     const approvedApplications = await this.appRepo.count({ where: { status: 'APPROVED' as any } });
     const totalVolunteers = await this.volunteerRepo.count({ where: { isApproved: true } });
 
+    // Dynamic field metrics from database
+    const totalActivities = await this.activityRepo.count({ where: { isPublished: true } });
+    const [beneficiariesResult] = await this.activityRepo
+      .createQueryBuilder('a')
+      .select('SUM(a.beneficiariesCount)', 'total')
+      .where('a.isPublished = true')
+      .getRawMany();
+    const totalActivityBeneficiaries = parseInt(beneficiariesResult?.total || '0', 10);
+    const totalBeneficiaries = totalActivityBeneficiaries + approvedApplications;
+
+    const medicalAssistanceCount = await this.appRepo.count({
+      where: {
+        category: ApplicationCategory.MEDICAL,
+        status: 'APPROVED' as any,
+      },
+    });
+
     return {
       totalDonationsReceived: totalDonations,
       totalDonorsCount: totalDonors,
       totalApplications: totalApplications,
       applicationsApproved: approvedApplications,
       activeVolunteers: totalVolunteers,
+      totalActivities: totalActivities,
+      totalBeneficiaries: totalBeneficiaries,
+      medicalAssistanceCount: medicalAssistanceCount,
       currency: 'BDT',
       timestamp: new Date().toISOString(),
     };
