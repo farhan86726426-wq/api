@@ -8,6 +8,7 @@ import { DonorProfile } from '../donors/entities/donor-profile.entity';
 import { BloodRequest } from '../blood-requests/entities/blood-request.entity';
 import { VolunteerProfile } from '../volunteers/entities/volunteer-profile.entity';
 import { Activity } from '../activities/entities/activity.entity';
+import { User } from '../users/entities/user.entity';
 import { DonationStatus, ExpenseStatus, ApplicationCategory } from '../../common/constants';
 
 @Injectable()
@@ -27,6 +28,8 @@ export class ReportsService {
     private readonly volunteerRepo: Repository<VolunteerProfile>,
     @InjectRepository(Activity)
     private readonly activityRepo: Repository<Activity>,
+    @InjectRepository(User)
+    private readonly userRepo: Repository<User>,
   ) {}
 
   async getExecutiveDashboard() {
@@ -88,6 +91,9 @@ export class ReportsService {
     const approvedApplications = await this.appRepo.count({ where: { status: 'APPROVED' as any } });
     const totalVolunteers = await this.volunteerRepo.count({ where: { isApproved: true } });
 
+    // Total registered users from users table
+    const totalRegisteredUsers = await this.userRepo.count();
+
     // Dynamic field metrics from database
     const totalActivities = await this.activityRepo.count({ where: { isPublished: true } });
     const [beneficiariesResult] = await this.activityRepo
@@ -111,6 +117,7 @@ export class ReportsService {
       totalApplications: totalApplications,
       applicationsApproved: approvedApplications,
       activeVolunteers: totalVolunteers,
+      totalRegisteredUsers: totalRegisteredUsers,
       totalActivities: totalActivities,
       totalBeneficiaries: totalBeneficiaries,
       medicalAssistanceCount: medicalAssistanceCount,
