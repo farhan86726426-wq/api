@@ -1,4 +1,4 @@
-import { Entity, Column, Index } from 'typeorm';
+import { Entity, Column } from 'typeorm';
 import { BaseEntity } from '../../../common/entities/base.entity';
 
 @Entity('activities')
@@ -11,6 +11,15 @@ export class Activity extends BaseEntity {
 
   @Column({ type: 'text' })
   content: string;
+
+  @Column({ length: 60, default: 'emergency' })
+  category: string;
+
+  @Column({ name: 'tag_bn', type: 'varchar', length: 120, nullable: true })
+  tagBn: string | null;
+
+  @Column({ name: 'stat_text', type: 'varchar', length: 150, nullable: true })
+  statText: string | null;
 
   @Column({ name: 'cover_image_url', type: 'varchar', length: 500, nullable: true })
   coverImageUrl: string | null;
@@ -26,4 +35,7 @@ export class Activity extends BaseEntity {
 
   @Column({ name: 'is_published', default: true })
   isPublished: boolean;
+
+  @Column({ name: 'is_featured', default: false })
+  isFeatured: boolean;
 }
