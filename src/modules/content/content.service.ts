@@ -136,6 +136,52 @@ export class ContentService implements OnModuleInit {
         );
       `);
       await this.dataSource.query(`
+        ALTER TABLE "footer_configs"
+        ADD COLUMN IF NOT EXISTS "about_summary_en" TEXT,
+        ADD COLUMN IF NOT EXISTS "address_en" VARCHAR(255),
+        ADD COLUMN IF NOT EXISTS "phone_secondary" VARCHAR(50),
+        ADD COLUMN IF NOT EXISTS "emergency_hotline" VARCHAR(50),
+        ADD COLUMN IF NOT EXISTS "email_support" VARCHAR(100),
+        ADD COLUMN IF NOT EXISTS "registration_no_bn" VARCHAR(200),
+        ADD COLUMN IF NOT EXISTS "registration_no_en" VARCHAR(200),
+        ADD COLUMN IF NOT EXISTS "facebook_page_url" VARCHAR(255),
+        ADD COLUMN IF NOT EXISTS "facebook_group_url" VARCHAR(255),
+        ADD COLUMN IF NOT EXISTS "youtube_url" VARCHAR(255),
+        ADD COLUMN IF NOT EXISTS "linkedin_url" VARCHAR(255),
+        ADD COLUMN IF NOT EXISTS "copyright_text_en" VARCHAR(255),
+        ADD COLUMN IF NOT EXISTS "quick_links" JSONB;
+      `);
+
+      await this.dataSource.query(`
+        CREATE TABLE IF NOT EXISTS "website_settings" (
+          "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+          "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+          "key" VARCHAR(100) NOT NULL,
+          "value" TEXT NOT NULL,
+          "group" VARCHAR(50) NOT NULL DEFAULT 'general',
+          "description" TEXT
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS "idx_website_settings_key" ON "website_settings" ("key");
+      `);
+
+      await this.dataSource.query(`
+        CREATE TABLE IF NOT EXISTS "media_files" (
+          "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+          "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+          "original_name" VARCHAR(255) NOT NULL,
+          "file_name" VARCHAR(255) NOT NULL,
+          "mime_type" VARCHAR(100) NOT NULL,
+          "size_bytes" BIGINT NOT NULL,
+          "url" VARCHAR(500) NOT NULL,
+          "category" VARCHAR(50) NOT NULL DEFAULT 'general',
+          "uploaded_by" uuid
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS "idx_media_files_file_name" ON "media_files" ("file_name");
+      `);
+
+      await this.dataSource.query(`
         ALTER TABLE "pages"
         ADD COLUMN IF NOT EXISTS "subtitle" VARCHAR(255),
         ADD COLUMN IF NOT EXISTS "description" TEXT,
@@ -715,10 +761,13 @@ export class ContentService implements OnModuleInit {
   // --- 3. Footer Config CRUD ---
   // ==========================================
   async getFooterConfig(): Promise<FooterConfig | null> {
-    const compute = () =>
-      this.footerConfigRepo.findOne({
+    const compute = async () => {
+      const rows = await this.footerConfigRepo.find({
         order: { createdAt: 'ASC' },
+        take: 1,
       });
+      return rows[0] ?? null;
+    };
 
     if (this.redisService) {
       return this.redisService.getOrSetJson('cache:content:footer', 30, compute);

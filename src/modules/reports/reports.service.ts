@@ -1,4 +1,4 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Donation } from '../donations/entities/donation.entity';
@@ -15,6 +15,8 @@ import { DonationStatus, ExpenseStatus, ApplicationCategory } from '../../common
 
 @Injectable()
 export class ReportsService {
+  private readonly logger = new Logger(ReportsService.name);
+
   constructor(
     @InjectRepository(Donation)
     private readonly donationRepo: Repository<Donation>,
@@ -89,6 +91,15 @@ export class ReportsService {
     return compute();
   }
 
+  private async safeQuery<T>(label: string, queryFn: () => Promise<T>, fallback: T): Promise<T> {
+    try {
+      return await queryFn();
+    } catch (err: any) {
+      this.logger.warn(`Failed to query ${label} for public summary: ${err?.message || err}`);
+      return fallback;
+    }
+  }
+
   async getPublicSummary() {
     const compute = async () => {
       const [
@@ -102,31 +113,63 @@ export class ReportsService {
         publishedActivities,
         impactSettingsRows,
       ] = await Promise.all([
-        this.donationRepo
-          .createQueryBuilder('d')
-          .select('SUM(d.amount)', 'total')
-          .where('d.status = :status', { status: DonationStatus.COMPLETED })
-          .getRawMany(),
-        this.donationRepo
-          .createQueryBuilder('d')
-          .select('COUNT(DISTINCT d.donorPhone)', 'total')
-          .where('d.donorPhone IS NOT NULL')
-          .getRawMany(),
-        this.appRepo.count(),
-        this.appRepo.count({ where: { status: 'APPROVED' as any } }),
-        this.appRepo.count({
-          where: {
-            category: ApplicationCategory.MEDICAL,
-            status: 'APPROVED' as any,
-          },
-        }),
-        this.volunteerRepo.count({ where: { isApproved: true } }),
-        this.userRepo.count(),
-        this.activityRepo.find({
-          where: { isPublished: true },
-          select: ['id', 'title', 'beneficiariesCount'],
-        }),
-        this.settingRepo.find({ where: { group: 'impact' } }),
+        this.safeQuery(
+          'donations_sum',
+          () =>
+            this.donationRepo
+              .createQueryBuilder('d')
+              .select('SUM(d.amount)', 'total')
+              .where('d.status = :status', { status: DonationStatus.COMPLETED })
+              .getRawMany(),
+          [],
+        ),
+        this.safeQuery(
+          'donors_count',
+          () =>
+            this.donationRepo
+              .createQueryBuilder('d')
+              .select('COUNT(DISTINCT d.donorPhone)', 'total')
+              .where('d.donorPhone IS NOT NULL')
+              .getRawMany(),
+          [],
+        ),
+        this.safeQuery('applications_total', () => this.appRepo.count(), 0),
+        this.safeQuery(
+          'applications_approved',
+          () => this.appRepo.count({ where: { status: 'APPROVED' as any } }),
+          0,
+        ),
+        this.safeQuery(
+          'applications_medical',
+          () =>
+            this.appRepo.count({
+              where: {
+                category: ApplicationCategory.MEDICAL,
+                status: 'APPROVED' as any,
+              },
+            }),
+          0,
+        ),
+        this.safeQuery(
+          'volunteers_approved',
+          () => this.volunteerRepo.count({ where: { isApproved: true } }),
+          0,
+        ),
+        this.safeQuery('users_count', () => this.userRepo.count(), 0),
+        this.safeQuery(
+          'activities_published',
+          () =>
+            this.activityRepo.find({
+              where: { isPublished: true },
+              select: ['id', 'title', 'beneficiariesCount'],
+            }),
+          [],
+        ),
+        this.safeQuery(
+          'impact_settings',
+          () => this.settingRepo.find({ where: { group: 'impact' } }),
+          [],
+        ),
       ]);
 
       const totalDonations = parseFloat(totalDonationsRaw?.[0]?.total || '0');
