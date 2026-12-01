@@ -148,7 +148,12 @@ async function bootstrap() {
   });
 
   const port = process.env.PORT || 4000;
-  await app.listen(port);
+  const server = await app.listen(port);
+  // Keep persistent HTTP connections open longer than reverse proxy idle timeout (60s)
+  if (server && typeof server.keepAliveTimeout === 'number') {
+    server.keepAliveTimeout = 65000;
+    server.headersTimeout = 66000;
+  }
   logger.log(`=======================================================`);
   logger.log(`🚀 RKF Backend API running on http://localhost:${port}/${apiPrefix}`);
   logger.log(`📖 Swagger Documentation available at http://localhost:${port}/${apiPrefix}/docs`);

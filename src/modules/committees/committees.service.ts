@@ -1,10 +1,11 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { Committee } from './entities/committee.entity';
 import { Designation } from './entities/designation.entity';
 import { Member } from './entities/member.entity';
 import { CommitteeMembership } from './entities/committee-membership.entity';
+import { RedisService } from '../redis/redis.service';
 import {
   CreateCommitteeDto,
   CreateDesignationDto,
@@ -24,15 +25,25 @@ export class CommitteesService {
     @InjectRepository(CommitteeMembership)
     private readonly membershipRepo: Repository<CommitteeMembership>,
     private readonly dataSource: DataSource,
+    @Optional() private readonly redisService?: RedisService,
   ) {}
+
+  private invalidateCache() {
+    void this.redisService?.delByPrefix('cache:committees:');
+  }
 
   // 1. Committees
   async getCommittees(status = 'PUBLISHED') {
-    return this.committeeRepo.find({
-      where: status === 'ALL' ? {} : { status },
-      order: { displayOrder: 'ASC', createdAt: 'DESC' },
-      relations: ['memberships', 'memberships.member', 'memberships.designation'],
-    });
+    const compute = () =>
+      this.committeeRepo.find({
+        where: status === 'ALL' ? {} : { status },
+        order: { displayOrder: 'ASC', createdAt: 'DESC' },
+        relations: ['memberships', 'memberships.member', 'memberships.designation'],
+      });
+    if (this.redisService && status === 'PUBLISHED') {
+      return this.redisService.getOrSetJson('cache:committees:published', 30, compute);
+    }
+    return compute();
   }
 
   async getCommitteeById(id: string) {
@@ -46,25 +57,35 @@ export class CommitteesService {
 
   async createCommittee(dto: CreateCommitteeDto) {
     const committee = this.committeeRepo.create(dto);
-    return this.committeeRepo.save(committee);
+    const saved = await this.committeeRepo.save(committee);
+    this.invalidateCache();
+    return saved;
   }
 
   async updateCommittee(id: string, dto: Partial<CreateCommitteeDto>) {
     const committee = await this.getCommitteeById(id);
     Object.assign(committee, dto);
-    return this.committeeRepo.save(committee);
+    const saved = await this.committeeRepo.save(committee);
+    this.invalidateCache();
+    return saved;
   }
 
   async deleteCommittee(id: string) {
     await this.committeeRepo.delete(id);
+    this.invalidateCache();
     return { success: true };
   }
 
   // 2. Designations
   async getDesignations() {
-    return this.designationRepo.find({
-      order: { priority: 'ASC', createdAt: 'ASC' },
-    });
+    const compute = () =>
+      this.designationRepo.find({
+        order: { priority: 'ASC', createdAt: 'ASC' },
+      });
+    if (this.redisService) {
+      return this.redisService.getOrSetJson('cache:committees:designations', 30, compute);
+    }
+    return compute();
   }
 
   async createDesignation(dto: CreateDesignationDto) {
@@ -86,7 +107,9 @@ export class CommitteesService {
       priority: dto.priority !== undefined ? Number(dto.priority) : 100,
       isActive: dto.isActive !== undefined ? dto.isActive : true,
     });
-    return this.designationRepo.save(entity);
+    const saved = await this.designationRepo.save(entity);
+    this.invalidateCache();
+    return saved;
   }
 
   async updateDesignation(id: string, dto: Partial<CreateDesignationDto>) {
@@ -107,7 +130,9 @@ export class CommitteesService {
       item.slug = dto.slug;
     }
 
-    return this.designationRepo.save(item);
+    const saved = await this.designationRepo.save(item);
+    this.invalidateCache();
+    return saved;
   }
 
   async deleteDesignation(id: string) {
@@ -117,6 +142,7 @@ export class CommitteesService {
     // Remove any memberships assigned to this designation
     await this.membershipRepo.delete({ designationId: id });
     await this.designationRepo.remove(item);
+    this.invalidateCache();
     return { success: true };
   }
 
@@ -195,6 +221,9 @@ export class CommitteesService {
       }
 
       return savedMember;
+    }).then((savedMember) => {
+      this.invalidateCache();
+      return savedMember;
     });
   }
 
@@ -263,6 +292,7 @@ export class CommitteesService {
       });
     }
 
+    this.invalidateCache();
     return this.getMemberById(saved.id);
   }
 
@@ -272,6 +302,7 @@ export class CommitteesService {
 
     await this.membershipRepo.delete({ memberId: id });
     await this.memberRepo.remove(member);
+    this.invalidateCache();
     return { success: true };
   }
 
@@ -334,14 +365,19 @@ export class CommitteesService {
     if (existing) {
       existing.designationId = dto.designationId;
       if (dto.status) existing.status = dto.status;
-      return this.membershipRepo.save(existing);
+      const saved = await this.membershipRepo.save(existing);
+      this.invalidateCache();
+      return saved;
     }
     const membership = this.membershipRepo.create(dto);
-    return this.membershipRepo.save(membership);
+    const saved = await this.membershipRepo.save(membership);
+    this.invalidateCache();
+    return saved;
   }
 
   async removeMembership(membershipId: string) {
     await this.membershipRepo.delete(membershipId);
+    this.invalidateCache();
     return { success: true };
   }
 }

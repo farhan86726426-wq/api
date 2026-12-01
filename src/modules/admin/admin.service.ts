@@ -1,6 +1,7 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
+import { RedisService } from '../redis/redis.service';
 import { User } from '../users/entities/user.entity';
 import { Page, NewsEvent, GalleryItem, Announcement } from '../content/entities/content.entity';
 import { WebsiteSetting } from '../content/entities/website-setting.entity';
@@ -47,6 +48,7 @@ export class AdminService {
     private readonly auditLogRepo: Repository<AuditLog>,
     private readonly usersService: UsersService,
     private readonly dataSource: DataSource,
+    @Optional() private readonly redisService?: RedisService,
   ) { }
 
   async getDashboardOverview() {
@@ -182,7 +184,9 @@ export class AdminService {
     }
 
     user.status = status;
-    return this.userRepo.save(user);
+    const saved = await this.userRepo.save(user);
+    void this.redisService?.del(`auth:jwt:${id}`);
+    return saved;
   }
 
   async createUser(dto: CreateAdminUserDto): Promise<User> {
@@ -246,6 +250,9 @@ export class AdminService {
       // 4. Finally remove the user record
       await manager.query(`DELETE FROM users WHERE id = $1`, [id]);
     });
+
+    void this.redisService?.del(`auth:jwt:${id}`);
+    void this.redisService?.del('cache:reports:public-summary');
 
     return { success: true, message: `'${user.fullName}' অ্যাকাউন্ট সফলভাবে মুছে ফেলা হয়েছে।` };
   }

@@ -14,12 +14,15 @@ export const getTypeOrmConfig = (configService: ConfigService): TypeOrmModuleOpt
     autoLoadEntities: true,
     // Never let application startup mutate the schema. Use reviewed migrations in every environment.
     synchronize: false,
-    logging: !isProduction ? ['error', 'warn'] : ['error'],
+    logging: ['error'],
     ssl: requiresSsl ? { rejectUnauthorized: true } : false,
     extra: {
-      max: 20,
+      min: 2,
+      max: 25,
       connectionTimeoutMillis: 10000,
-      idleTimeoutMillis: 30000,
+      idleTimeoutMillis: 60000,
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 10000,
     },
   };
 };

@@ -182,8 +182,10 @@ export class NotificationsService implements OnModuleInit {
       qb.andWhere('n.category = :category', { category: query.category.toUpperCase() });
     }
 
-    const [items, total] = await qb.getManyAndCount();
-    const unreadCount = await this.notifRepo.count({ where: { isRead: false } });
+    const [[items, total], unreadCount] = await Promise.all([
+      qb.getManyAndCount(),
+      this.notifRepo.count({ where: { isRead: false } }),
+    ]);
     const paginated = createPaginationResult(items, total, query.page, query.limit);
 
     return {

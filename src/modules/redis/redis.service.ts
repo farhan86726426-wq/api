@@ -9,6 +9,12 @@ export class RedisService implements OnModuleDestroy {
   private client: Redis | null = null;
   private isConnected = false;
 
+  // Fast L1 in-process cache + singleflight map to eliminate stampedes
+  private fallbackMemoryStore = new Map<string, { value: string; expiresAt: number }>();
+  private jsonL1Cache = new Map<string, { value: any; expiresAt: number }>();
+  private inFlight = new Map<string, Promise<any>>();
+  private readonly MAX_L1_ENTRIES = 500;
+
   constructor(private readonly config: ConfigService) {
     this.initClient();
   }
@@ -20,7 +26,6 @@ export class RedisService implements OnModuleDestroy {
       this.client = new Redis({
         ...connection,
         retryStrategy: (times) => {
-          // If Redis isn't up locally during development, retry gracefully without crash
           const delay = Math.min(times * 100, 3000);
           return delay;
         },
@@ -37,7 +42,7 @@ export class RedisService implements OnModuleDestroy {
         this.logger.warn(`Redis connection deferred/offline: ${err.message}. Operating in in-memory fallback mode.`);
       });
 
-      this.client.on('error', (err) => {
+      this.client.on('error', () => {
         this.isConnected = false;
       });
 
@@ -49,8 +54,15 @@ export class RedisService implements OnModuleDestroy {
     }
   }
 
-  // In-memory fallback map if redis is offline in dev
-  private fallbackMemoryStore = new Map<string, { value: string; expiresAt: number }>();
+  private setL1(key: string, value: any, ttlSeconds: number) {
+    if (this.jsonL1Cache.size >= this.MAX_L1_ENTRIES) {
+      const firstKey = this.jsonL1Cache.keys().next().value;
+      if (firstKey !== undefined) {
+        this.jsonL1Cache.delete(firstKey);
+      }
+    }
+    this.jsonL1Cache.set(key, { value, expiresAt: Date.now() + ttlSeconds * 1000 });
+  }
 
   async get(key: string): Promise<string | null> {
     if (this.isConnected && this.client) {
@@ -87,12 +99,84 @@ export class RedisService implements OnModuleDestroy {
   }
 
   async del(key: string): Promise<void> {
+    this.jsonL1Cache.delete(key);
+    this.fallbackMemoryStore.delete(key);
     if (this.isConnected && this.client) {
       try {
         await this.client.del(key);
       } catch {}
     }
-    this.fallbackMemoryStore.delete(key);
+  }
+
+  async delByPrefix(prefix: string): Promise<void> {
+    for (const key of this.jsonL1Cache.keys()) {
+      if (key.startsWith(prefix)) {
+        this.jsonL1Cache.delete(key);
+      }
+    }
+    for (const key of this.fallbackMemoryStore.keys()) {
+      if (key.startsWith(prefix)) {
+        this.fallbackMemoryStore.delete(key);
+      }
+    }
+    if (this.isConnected && this.client) {
+      try {
+        const keys = await this.client.keys(`${prefix}*`);
+        if (keys.length > 0) {
+          await this.client.del(...keys);
+        }
+      } catch {}
+    }
+  }
+
+  /**
+   * Cache-aside JSON helper with L1 in-memory cache (<0.01ms) + singleflight deduplication.
+   */
+  async getOrSetJson<T>(
+    key: string,
+    ttlSeconds: number,
+    fetcher: () => Promise<T>,
+  ): Promise<T> {
+    const now = Date.now();
+    const l1Hit = this.jsonL1Cache.get(key);
+    if (l1Hit && l1Hit.expiresAt > now) {
+      return l1Hit.value as T;
+    }
+
+    // Check Redis if L1 missed/expired
+    if (this.isConnected && this.client) {
+      try {
+        const cached = await this.client.get(key);
+        if (cached) {
+          const parsed = JSON.parse(cached) as T;
+          this.setL1(key, parsed, Math.min(ttlSeconds, 15));
+          return parsed;
+        }
+      } catch {}
+    }
+
+    // Deduplicate concurrent fetches for the same cache key
+    const existingFlight = this.inFlight.get(key);
+    if (existingFlight) {
+      return existingFlight as Promise<T>;
+    }
+
+    const promise = fetcher()
+      .then(async (data) => {
+        this.setL1(key, data, ttlSeconds);
+        if (this.isConnected && this.client) {
+          try {
+            await this.client.set(key, JSON.stringify(data), 'EX', ttlSeconds);
+          } catch {}
+        }
+        return data;
+      })
+      .finally(() => {
+        this.inFlight.delete(key);
+      });
+
+    this.inFlight.set(key, promise);
+    return promise;
   }
 
   async incr(key: string): Promise<number> {

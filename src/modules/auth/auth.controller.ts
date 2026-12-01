@@ -89,8 +89,10 @@ export class AuthController {
       ipAddress,
     };
 
-    const tokens = await this.authService.issueTokens(user, meta);
-    await this.usersService.updateLoginMeta(user.id, ipAddress);
+    const [tokens] = await Promise.all([
+      this.authService.issueTokens(user, meta),
+      this.usersService.updateLoginMeta(user.id, ipAddress),
+    ]);
     this.authService.notifyLogin(user, ipAddress);
 
     res.cookie('rkf_refresh', tokens.refreshToken, this.getRefreshTokenCookieOptions());

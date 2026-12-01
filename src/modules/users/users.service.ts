@@ -3,12 +3,14 @@ import {
   NotFoundException,
   ConflictException,
   BadRequestException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as argon2 from 'argon2';
 import { User } from './entities/user.entity';
 import { Role } from '../access-control/entities/role.entity';
+import { RedisService } from '../redis/redis.service';
 import { CreateUserDto, UpdateUserDto } from './dto/create-user.dto';
 import { PaginationQueryDto, createPaginationResult, PaginatedResult } from '../../common/dto/pagination.dto';
 import { UserStatus, RoleName } from '../../common/constants';
@@ -20,6 +22,7 @@ export class UsersService {
     private readonly userRepo: Repository<User>,
     @InjectRepository(Role)
     private readonly roleRepo: Repository<Role>,
+    @Optional() private readonly redisService?: RedisService,
   ) {}
 
   async create(dto: CreateUserDto, roleNames: string[] = [], ipAddress?: string): Promise<User> {
@@ -59,7 +62,9 @@ export class UsersService {
       lastLoginAt: now,
     });
 
-    return this.userRepo.save(user);
+    const saved = await this.userRepo.save(user);
+    void this.redisService?.del('cache:reports:public-summary');
+    return saved;
   }
 
   async findAll(query: PaginationQueryDto): Promise<PaginatedResult<User>> {
@@ -113,7 +118,9 @@ export class UsersService {
   async update(id: string, dto: UpdateUserDto): Promise<User> {
     const user = await this.findById(id);
     Object.assign(user, dto);
-    return this.userRepo.save(user);
+    const saved = await this.userRepo.save(user);
+    void this.redisService?.del(`auth:jwt:${id}`);
+    return saved;
   }
 
   async assignRoles(userId: string, roleNames: (RoleName | string)[]): Promise<User> {
@@ -134,6 +141,7 @@ export class UsersService {
 
     user.roles = roles;
     await this.userRepo.save(user);
+    void this.redisService?.del(`auth:jwt:${userId}`);
 
     return this.findById(userId);
   }
@@ -141,7 +149,9 @@ export class UsersService {
   async updateStatus(userId: string, status: UserStatus): Promise<User> {
     const user = await this.findById(userId);
     user.status = status;
-    return this.userRepo.save(user);
+    const saved = await this.userRepo.save(user);
+    void this.redisService?.del(`auth:jwt:${userId}`);
+    return saved;
   }
 
   async updateLoginMeta(userId: string, ipAddress?: string): Promise<void> {

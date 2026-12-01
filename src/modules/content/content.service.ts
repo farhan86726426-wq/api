@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ConflictException, OnModuleInit, Logger } from '@nestjs/common';
+import { Injectable, NotFoundException, ConflictException, OnModuleInit, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource, LessThanOrEqual, MoreThanOrEqual } from 'typeorm';
 import { Page, NewsEvent, GalleryItem, Announcement } from './entities/content.entity';
@@ -7,6 +7,7 @@ import { MediaFile } from './entities/media-file.entity';
 import { NoticeModal } from './entities/notice-modal.entity';
 import { HeroSlide } from './entities/hero-slide.entity';
 import { FooterConfig } from './entities/footer-config.entity';
+import { RedisService } from '../redis/redis.service';
 import {
   CreatePageDto,
   UpdatePageDto,
@@ -50,7 +51,12 @@ export class ContentService implements OnModuleInit {
     @InjectRepository(FooterConfig)
     private readonly footerConfigRepo: Repository<FooterConfig>,
     private readonly dataSource: DataSource,
+    @Optional() private readonly redisService?: RedisService,
   ) { }
+
+  private invalidateContentCache(keyPrefix = 'cache:content:') {
+    void this.redisService?.delByPrefix(keyPrefix);
+  }
 
   async onModuleInit() {
     try {
@@ -417,20 +423,28 @@ export class ContentService implements OnModuleInit {
 
   // --- Website Settings ---
   async getSettings(group?: string): Promise<Record<string, any>> {
-    const qb = this.settingRepo.createQueryBuilder('s');
-    if (group) {
-      qb.where('s.group = :group', { group });
-    }
-    const settings = await qb.getMany();
-    const result: Record<string, any> = {};
-    for (const s of settings) {
-      try {
-        result[s.key] = JSON.parse(s.value);
-      } catch {
-        result[s.key] = s.value;
+    const cacheKey = `cache:content:settings:${group || 'all'}`;
+    const compute = async () => {
+      const qb = this.settingRepo.createQueryBuilder('s');
+      if (group) {
+        qb.where('s.group = :group', { group });
       }
+      const settings = await qb.getMany();
+      const result: Record<string, any> = {};
+      for (const s of settings) {
+        try {
+          result[s.key] = JSON.parse(s.value);
+        } catch {
+          result[s.key] = s.value;
+        }
+      }
+      return result;
+    };
+
+    if (this.redisService) {
+      return this.redisService.getOrSetJson(cacheKey, 30, compute);
     }
-    return result;
+    return compute();
   }
 
   async getRawSettings(): Promise<WebsiteSetting[]> {
@@ -456,6 +470,8 @@ export class ContentService implements OnModuleInit {
         await this.settingRepo.save(created);
       }
     }
+    this.invalidateContentCache('cache:content:settings');
+    void this.redisService?.del('cache:reports:public-summary');
     return this.getSettings();
   }
 
@@ -508,14 +524,21 @@ export class ContentService implements OnModuleInit {
   // --- 1. Notice / Popup Modal CRUD ---
   // ==========================================
   async getActiveNoticeModal(): Promise<NoticeModal | null> {
-    const now = new Date();
-    const qb = this.noticeModalRepo.createQueryBuilder('m')
-      .where('m.isActive = :active', { active: true })
-      .andWhere('(m.startDate IS NULL OR m.startDate <= :now)', { now })
-      .andWhere('(m.endDate IS NULL OR m.endDate >= :now)', { now })
-      .orderBy('m.createdAt', 'DESC');
+    const compute = async () => {
+      const now = new Date();
+      const qb = this.noticeModalRepo.createQueryBuilder('m')
+        .where('m.isActive = :active', { active: true })
+        .andWhere('(m.startDate IS NULL OR m.startDate <= :now)', { now })
+        .andWhere('(m.endDate IS NULL OR m.endDate >= :now)', { now })
+        .orderBy('m.createdAt', 'DESC');
 
-    return qb.getOne();
+      return qb.getOne();
+    };
+
+    if (this.redisService) {
+      return this.redisService.getOrSetJson('cache:content:modal:active', 30, compute);
+    }
+    return compute();
   }
 
   async findAllNoticeModals(): Promise<NoticeModal[]> {
@@ -550,7 +573,9 @@ export class ContentService implements OnModuleInit {
       endDate: dto.endDate ? new Date(dto.endDate) : null,
       displayFrequency: dto.displayFrequency || 'ONCE_PER_DAY',
     });
-    return this.noticeModalRepo.save(modal);
+    const saved = await this.noticeModalRepo.save(modal);
+    this.invalidateContentCache('cache:content:modal:');
+    return saved;
   }
 
   async updateNoticeModal(id: string, dto: UpdateNoticeModalDto): Promise<NoticeModal> {
@@ -571,18 +596,23 @@ export class ContentService implements OnModuleInit {
     if (dto.endDate !== undefined) modal.endDate = dto.endDate ? new Date(dto.endDate) : null;
     if (dto.displayFrequency !== undefined) modal.displayFrequency = dto.displayFrequency;
 
-    return this.noticeModalRepo.save(modal);
+    const saved = await this.noticeModalRepo.save(modal);
+    this.invalidateContentCache('cache:content:modal:');
+    return saved;
   }
 
   async toggleNoticeModalStatus(id: string): Promise<NoticeModal> {
     const modal = await this.getNoticeModalById(id);
     modal.isActive = !modal.isActive;
-    return this.noticeModalRepo.save(modal);
+    const saved = await this.noticeModalRepo.save(modal);
+    this.invalidateContentCache('cache:content:modal:');
+    return saved;
   }
 
   async deleteNoticeModal(id: string): Promise<{ success: boolean }> {
     const modal = await this.getNoticeModalById(id);
     await this.noticeModalRepo.remove(modal);
+    this.invalidateContentCache('cache:content:modal:');
     return { success: true };
   }
 
@@ -590,10 +620,16 @@ export class ContentService implements OnModuleInit {
   // --- 2. Hero Slide CRUD ---
   // ==========================================
   async getActiveHeroSlides(): Promise<HeroSlide[]> {
-    return this.heroSlideRepo.find({
-      where: { isActive: true },
-      order: { displayOrder: 'ASC', createdAt: 'DESC' },
-    });
+    const compute = () =>
+      this.heroSlideRepo.find({
+        where: { isActive: true },
+        order: { displayOrder: 'ASC', createdAt: 'DESC' },
+      });
+
+    if (this.redisService) {
+      return this.redisService.getOrSetJson('cache:content:hero:active', 30, compute);
+    }
+    return compute();
   }
 
   async findAllHeroSlides(): Promise<HeroSlide[]> {
@@ -630,7 +666,9 @@ export class ContentService implements OnModuleInit {
       displayOrder: dto.displayOrder || 0,
       isActive: dto.isActive !== undefined ? dto.isActive : true,
     });
-    return this.heroSlideRepo.save(slide);
+    const saved = await this.heroSlideRepo.save(slide);
+    this.invalidateContentCache('cache:content:hero:');
+    return saved;
   }
 
   async updateHeroSlide(id: string, dto: UpdateHeroSlideDto): Promise<HeroSlide> {
@@ -653,18 +691,23 @@ export class ContentService implements OnModuleInit {
     if (dto.displayOrder !== undefined) slide.displayOrder = dto.displayOrder;
     if (dto.isActive !== undefined) slide.isActive = dto.isActive;
 
-    return this.heroSlideRepo.save(slide);
+    const saved = await this.heroSlideRepo.save(slide);
+    this.invalidateContentCache('cache:content:hero:');
+    return saved;
   }
 
   async toggleHeroSlideStatus(id: string): Promise<HeroSlide> {
     const slide = await this.getHeroSlideById(id);
     slide.isActive = !slide.isActive;
-    return this.heroSlideRepo.save(slide);
+    const saved = await this.heroSlideRepo.save(slide);
+    this.invalidateContentCache('cache:content:hero:');
+    return saved;
   }
 
   async deleteHeroSlide(id: string): Promise<{ success: boolean }> {
     const slide = await this.getHeroSlideById(id);
     await this.heroSlideRepo.remove(slide);
+    this.invalidateContentCache('cache:content:hero:');
     return { success: true };
   }
 
@@ -672,9 +715,15 @@ export class ContentService implements OnModuleInit {
   // --- 3. Footer Config CRUD ---
   // ==========================================
   async getFooterConfig(): Promise<FooterConfig | null> {
-    return this.footerConfigRepo.findOne({
-      order: { createdAt: 'ASC' },
-    });
+    const compute = () =>
+      this.footerConfigRepo.findOne({
+        order: { createdAt: 'ASC' },
+      });
+
+    if (this.redisService) {
+      return this.redisService.getOrSetJson('cache:content:footer', 30, compute);
+    }
+    return compute();
   }
 
   async updateFooterConfig(dto: UpdateFooterConfigDto): Promise<FooterConfig> {
@@ -709,6 +758,8 @@ export class ContentService implements OnModuleInit {
     if (dto.copyrightTextEn !== undefined) config.copyrightTextEn = dto.copyrightTextEn || null;
     if (dto.quickLinks !== undefined) config.quickLinks = dto.quickLinks;
 
-    return this.footerConfigRepo.save(config);
+    const saved = await this.footerConfigRepo.save(config);
+    this.invalidateContentCache('cache:content:footer');
+    return saved;
   }
 }
