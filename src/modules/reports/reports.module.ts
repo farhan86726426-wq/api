@@ -10,6 +10,7 @@ import { BloodRequest } from '../blood-requests/entities/blood-request.entity';
 import { VolunteerProfile } from '../volunteers/entities/volunteer-profile.entity';
 import { Activity } from '../activities/entities/activity.entity';
 import { User } from '../users/entities/user.entity';
+import { WebsiteSetting } from '../content/entities/website-setting.entity';
 
 @Module({
   imports: [
@@ -22,6 +23,7 @@ import { User } from '../users/entities/user.entity';
       VolunteerProfile,
       Activity,
       User,
+      WebsiteSetting,
     ]),
   ],
   controllers: [ReportsController],
