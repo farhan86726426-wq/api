@@ -1,9 +1,10 @@
-import { Injectable, NotFoundException, ConflictException } from '@nestjs/common';
+import { Injectable, NotFoundException, ConflictException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import * as argon2 from 'argon2';
 import { VolunteerProfile } from './entities/volunteer-profile.entity';
 import { VolunteerAssignment } from './entities/volunteer-assignment.entity';
+import { NotificationsService } from '../notifications/notifications.service';
 import { RegisterVolunteerDto, CreateAssignmentDto } from './dto/volunteer.dto';
 import { PaginationQueryDto, createPaginationResult, PaginatedResult } from '../../common/dto/pagination.dto';
 
@@ -15,6 +16,7 @@ export class VolunteersService {
     @InjectRepository(VolunteerAssignment)
     private readonly assignmentRepo: Repository<VolunteerAssignment>,
     private readonly dataSource: DataSource,
+    @Optional() private readonly notificationsService?: NotificationsService,
   ) {}
 
   async register(dto: RegisterVolunteerDto, userId?: string): Promise<VolunteerProfile> {
@@ -39,7 +41,19 @@ export class VolunteersService {
       isActive: true,
     });
 
-    return this.volunteerRepo.save(volunteer);
+    const saved = await this.volunteerRepo.save(volunteer);
+
+    void this.notificationsService?.createAdminNotification({
+      title: `নতুন স্বেচ্ছাসেবক আবেদন: ${dto.fullName}`,
+      content: `${dto.fullName} (${dto.phone}) স্বেচ্ছাসেবক হিসেবে যুক্ত হওয়ার আবেদন করেছেন। এলাকা: ${dto.upazila || 'রৌমারী'}।`,
+      category: 'VOLUNTEER',
+      priority: 'NORMAL',
+      recipientIdentifier: dto.phone,
+      actionUrl: `/dashboard/volunteers/${saved.id}`,
+      metadata: { volunteerId: saved.id, phone: dto.phone },
+    });
+
+    return saved;
   }
 
   async findAll(query: PaginationQueryDto, isApproved?: boolean): Promise<PaginatedResult<VolunteerProfile>> {
@@ -116,7 +130,19 @@ export class VolunteersService {
       volunteer.userId = userId;
     }
 
-    return this.volunteerRepo.save(volunteer);
+    const saved = await this.volunteerRepo.save(volunteer);
+
+    void this.notificationsService?.createAdminNotification({
+      title: `স্বেচ্ছাসেবক স্ট্যাটাস আপডেট: ${saved.fullName}`,
+      content: `${saved.fullName} (${saved.phone}) এর স্বেচ্ছাসেবক প্রোফাইল ${isApproved ? 'অনুমোদিত' : 'স্থগিত'} করা হয়েছে।`,
+      category: 'VOLUNTEER',
+      priority: 'NORMAL',
+      recipientIdentifier: saved.phone,
+      actionUrl: `/dashboard/volunteers/${saved.id}`,
+      metadata: { volunteerId: saved.id, isApproved },
+    });
+
+    return saved;
   }
 
   async assign(dto: CreateAssignmentDto): Promise<VolunteerAssignment> {

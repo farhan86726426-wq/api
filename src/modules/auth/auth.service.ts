@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException, ConflictException, Logger } from '@nestjs/common';
+import { Injectable, UnauthorizedException, ConflictException, Logger, Optional } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as argon2 from 'argon2';
@@ -6,6 +6,7 @@ import { UsersService } from '../users/users.service';
 import { RefreshTokensService } from './services/refresh-tokens.service';
 import { DonorsService } from '../donors/donors.service';
 import { VolunteersService } from '../volunteers/volunteers.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { RegisterDto } from './dto/auth.dto';
 import { UserStatus, RoleName } from '../../common/constants';
 
@@ -20,6 +21,7 @@ export class AuthService {
     private readonly donorsService: DonorsService,
     private readonly volunteersService: VolunteersService,
     private readonly config: ConfigService,
+    @Optional() private readonly notificationsService?: NotificationsService,
   ) {}
 
   async validateUserCredentials(email: string, password: string) {
@@ -126,6 +128,16 @@ export class AuthService {
       meta,
     );
 
+    void this.notificationsService?.createAdminNotification({
+      title: `নতুন ইউজার নিবন্ধন: ${user.fullName}`,
+      content: `${user.fullName} (${user.email} • ${user.phone}) ওয়েবসাইটে নতুন অ্যাকাউন্ট নিবন্ধন করেছেন।`,
+      category: 'AUTH',
+      priority: 'NORMAL',
+      recipientIdentifier: user.email,
+      actionUrl: `/dashboard/users/${user.id}`,
+      metadata: { userId: user.id, email: user.email, phone: user.phone, event: 'REGISTER' },
+    });
+
     return {
       ...tokens,
       user: {
@@ -139,6 +151,21 @@ export class AuthService {
         address: user.address,
       },
     };
+  }
+
+  notifyLogin(user: { id: string; fullName: string; email?: string; phone?: string; roles?: any[] }, ipAddress?: string) {
+    const roleNames = Array.isArray(user.roles)
+      ? user.roles.map((r: any) => (typeof r === 'object' ? r?.name : r)).join(', ')
+      : 'COMMUNITY_MEMBER';
+    void this.notificationsService?.createAdminNotification({
+      title: `ইউজার লগইন: ${user.fullName}`,
+      content: `${user.fullName} (${user.email || user.phone || ''}) সিস্টেমে লগইন করেছেন। রোল: ${roleNames}${ipAddress ? ` • IP: ${ipAddress}` : ''}`,
+      category: 'AUTH',
+      priority: 'NORMAL',
+      recipientIdentifier: user.email || user.phone || 'USER',
+      actionUrl: `/dashboard/users/${user.id}`,
+      metadata: { userId: user.id, email: user.email, ipAddress, event: 'LOGIN' },
+    });
   }
 
   async issueTokens(

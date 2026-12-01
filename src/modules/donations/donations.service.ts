@@ -2,12 +2,14 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { Donation } from './entities/donation.entity';
 import { Receipt } from './entities/receipt.entity';
 import { Campaign } from '../campaigns/entities/campaign.entity';
+import { NotificationsService } from '../notifications/notifications.service';
 import { RecordDonationDto, ReviewDonationDto, AdminCreateDonationDto } from './dto/donation.dto';
 import { PaginationQueryDto, createPaginationResult, PaginatedResult } from '../../common/dto/pagination.dto';
 import { DonationStatus } from '../../common/constants';
@@ -22,6 +24,7 @@ export class DonationsService {
     @InjectRepository(Campaign)
     private readonly campaignRepo: Repository<Campaign>,
     private readonly dataSource: DataSource,
+    @Optional() private readonly notificationsService?: NotificationsService,
   ) {}
 
   private async generateReceiptNumber(): Promise<string> {
@@ -64,7 +67,20 @@ export class DonationsService {
       notes: dto.notes?.trim() || null,
     });
 
-    return this.donationRepo.save(donation);
+    const saved = await this.donationRepo.save(donation);
+
+    const donorLabel = dto.isAnonymous ? 'বেনামী দাতা' : (dto.donorName?.trim() || 'দাতা');
+    void this.notificationsService?.createAdminNotification({
+      title: `নতুন অনুদান জমা: ৳${Number(dto.amount).toLocaleString('bn-BD')}`,
+      content: `${donorLabel} (${dto.paymentMethod || 'BKASH'}) এর মাধ্যমে ৳${dto.amount} অনুদান পাঠিয়েছেন। TrxID: ${dto.transactionReference?.trim() || 'প্রযোজ্য নয়'}।`,
+      category: 'DONATION',
+      priority: 'URGENT',
+      recipientIdentifier: dto.donorPhone || dto.donorEmail || 'DONOR',
+      actionUrl: `/dashboard/donations/${saved.id}`,
+      metadata: { donationId: saved.id, amount: dto.amount, paymentMethod: dto.paymentMethod },
+    });
+
+    return saved;
   }
 
   async adminCreate(dto: AdminCreateDonationDto, adminId: string): Promise<Donation> {

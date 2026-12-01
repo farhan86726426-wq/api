@@ -3,12 +3,14 @@ import {
   NotFoundException,
   BadRequestException,
   ForbiddenException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { HelpApplication } from './entities/help-application.entity';
 import { ApplicationDocument } from './entities/application-document.entity';
 import { ApplicationStatusHistory } from './entities/application-status-history.entity';
+import { NotificationsService } from '../notifications/notifications.service';
 import {
   CreateApplicationDto,
   UpdateApplicationStatusDto,
@@ -28,6 +30,7 @@ export class ApplicationsService {
     @InjectRepository(ApplicationStatusHistory)
     private readonly historyRepo: Repository<ApplicationStatusHistory>,
     private readonly dataSource: DataSource,
+    @Optional() private readonly notificationsService?: NotificationsService,
   ) {}
 
   private async generateReferenceCode(): Promise<string> {
@@ -93,6 +96,17 @@ export class ApplicationsService {
           remarks: 'Application submitted successfully.',
         });
         await this.historyRepo.save(initialHistory);
+
+        const targetRoute = dto.category === 'EDUCATION' ? '/dashboard/education' : '/dashboard/medical';
+        void this.notificationsService?.createAdminNotification({
+          title: `নতুন সহায়তার আবেদন (${savedApp.referenceCode})`,
+          content: `${applicantName} (${applicantPhone}) — ক্যাটাগরি: ${dto.category}। এলাকা: ${upazila}, ${district}।`,
+          category: 'APPLICATION',
+          priority: 'URGENT',
+          recipientIdentifier: applicantPhone,
+          actionUrl: targetRoute,
+          metadata: { applicationId: savedApp.id, referenceCode: savedApp.referenceCode, category: dto.category },
+        });
 
         return savedApp;
       } catch (err: any) {

@@ -3,6 +3,7 @@ import {
   NotFoundException,
   ConflictException,
   BadRequestException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -10,6 +11,7 @@ import { BloodRequest } from './entities/blood-request.entity';
 import { DonorMatch } from './entities/donor-match.entity';
 import { BloodDonationOutcome } from './entities/blood-donation-outcome.entity';
 import { DonorProfile } from '../donors/entities/donor-profile.entity';
+import { NotificationsService } from '../notifications/notifications.service';
 import {
   CreateBloodRequestDto,
   MatchDonorDto,
@@ -30,6 +32,7 @@ export class BloodRequestsService {
     private readonly outcomeRepo: Repository<BloodDonationOutcome>,
     @InjectRepository(DonorProfile)
     private readonly donorRepo: Repository<DonorProfile>,
+    @Optional() private readonly notificationsService?: NotificationsService,
   ) {}
 
   async create(dto: CreateBloodRequestDto): Promise<BloodRequest> {
@@ -50,7 +53,19 @@ export class BloodRequestsService {
       status: BloodRequestStatus.OPEN,
     });
 
-    return this.requestRepo.save(request);
+    const saved = await this.requestRepo.save(request);
+
+    void this.notificationsService?.createAdminNotification({
+      title: `জরুরি রক্তের আবেদন (${dto.bloodGroup})`,
+      content: `রোগী: ${dto.patientName} (${dto.hospitalName}) — ${dto.unitsNeeded} ব্যাগ ${dto.bloodGroup} রক্ত প্রয়োজন। যোগাযোগ: ${dto.contactPhone}`,
+      category: 'BLOOD',
+      priority: 'URGENT',
+      recipientIdentifier: dto.contactPhone,
+      actionUrl: `/dashboard`,
+      metadata: { bloodRequestId: saved.id, bloodGroup: dto.bloodGroup },
+    });
+
+    return saved;
   }
 
   async findAll(
